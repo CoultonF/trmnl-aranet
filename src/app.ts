@@ -62,7 +62,7 @@ function renderConfigurationForm(options: {
     ? `<input type="hidden" name="installation_state" value="${escapeHtml(options.installationState)}">`
     : `<input type="hidden" name="user_uuid" value="${escapeHtml(options.userUuid ?? "")}">`;
   const tokenHelp = options.userUuid
-    ? "Leave blank to keep the existing token."
+    ? "Leave blank to keep the existing token only if the Home Assistant URL is unchanged."
     : "Create a long-lived token in Home Assistant under Profile → Security.";
   return htmlResponse(`
     <main style="max-width:42rem;margin:3rem auto;font:16px system-ui;line-height:1.5;padding:0 1rem">
@@ -100,14 +100,18 @@ async function readConfiguration(
     dependencies.resolveHost,
     dependencies.allowedPrivateHosts,
   );
-  const token =
-    typeof rawToken === "string" && rawToken.length > 0
-      ? rawToken
-      : existing
-        ? await dependencies.tokenProtector.decrypt(
-            existing.configuration.encryptedHaToken,
-          )
-        : "";
+  let token = typeof rawToken === "string" ? rawToken.trim() : "";
+  if (!token && existing) {
+    // Anyone with the user UUID could otherwise redirect the saved token to their server.
+    if (baseUrl.href !== existing.configuration.haUrl) {
+      throw new Error(
+        "Enter the Home Assistant token again to connect to a different URL",
+      );
+    }
+    token = await dependencies.tokenProtector.decrypt(
+      existing.configuration.encryptedHaToken,
+    );
+  }
   if (!token) {
     throw new Error("A Home Assistant access token is required");
   }

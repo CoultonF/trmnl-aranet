@@ -294,6 +294,59 @@ describe("TRMNL Aranet application", () => {
     );
   });
 
+  test("requires a new token before contacting a different Home Assistant URL", async () => {
+    const { fetcher } = makeFetcher();
+    const newUrl = "https://new-ha.example.com/";
+    const authorizations: (string | null)[] = [];
+    const app = createApp({
+      store,
+      tokenProtector: createTokenProtector(new Uint8Array(32).fill(3)),
+      fetcher: async (input, init) => {
+        const request = new Request(input, init);
+        if (request.url.startsWith(newUrl)) {
+          authorizations.push(request.headers.get("authorization"));
+          return Response.json(states);
+        }
+        return fetcher(input, init);
+      },
+      resolveHost: async () => ["203.0.113.10"],
+      allowedPrivateHosts: new Set(["192.168.0.96"]),
+      randomState: () => "install-state",
+      now: () => new Date("2026-07-29T21:00:00Z"),
+    });
+    await install(app);
+
+    const update = (token: string) =>
+      app(
+        new Request("https://trmnl.coultonf.com/manage", {
+          method: "POST",
+          headers: { "content-type": "application/x-www-form-urlencoded" },
+          body: new URLSearchParams({
+            user_uuid: "user-uuid",
+            ha_url: newUrl,
+            ha_token: token,
+            entity_prefix: entityPrefix,
+          }),
+        }),
+      );
+
+    for (const token of ["", "   "]) {
+      const response = await update(token);
+      expect(await response.text()).toContain(
+        "Enter the Home Assistant token again to connect to a different URL",
+      );
+      expect(authorizations).toHaveLength(0);
+      expect(store.getByUserUuid("user-uuid")?.configuration.haUrl).toBe(
+        "http://192.168.0.96:8123/",
+      );
+    }
+
+    const updated = await update("  new-secret  ");
+    expect(updated.status).toBe(303);
+    expect(authorizations).toEqual(["Bearer new-secret"]);
+    expect(store.getByUserUuid("user-uuid")?.configuration.haUrl).toBe(newUrl);
+  });
+
   test("returns valid error layouts when no live or cached reading exists", async () => {
     const { fetcher, failHomeAssistant } = makeFetcher();
     const app = createApp({
